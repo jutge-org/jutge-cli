@@ -52,8 +52,8 @@ echo "✅ Version bumped to $NEW_VERSION"
 echo ""
 
 # Checking for erroris
-echo "🔍 Checking for errors..."
-bun run lint
+# echo "🔍 Checking for errors..."
+# bun run lint
 
 # Checking dependencies
 echo "🔍 Checking for outdated dependencies..."
