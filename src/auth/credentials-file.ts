@@ -21,6 +21,12 @@ const TFormat = Type.Union([
 ])
 type Format = Static<typeof TFormat>
 
+const TExamSession = Type.Object({
+    exam: Type.String(),
+    token: Type.String(),
+    expiration: Type.Optional(Type.Date()),
+    savedExamPassword: Type.Optional(Type.String()),
+})
 const TCredentials = Type.Object({
     user_uid: Type.String(),
     email: Type.String(),
@@ -29,8 +35,13 @@ const TCredentials = Type.Object({
     active: Type.Optional(Type.Boolean()),
     defaultFormat: Type.Optional(TFormat),
     savedPassword: Type.Optional(Type.String()),
+    examSession: Type.Optional(TExamSession),
 })
 type Credentials = Static<typeof TCredentials>
+
+const EXAM_API_ACTORS = new Set(['examActor', 'examctlActor', 'instructorExamActor'])
+
+export const usesExamSession = (actor: string | undefined) => actor !== undefined && EXAM_API_ACTORS.has(actor)
 
 const TCredentialsData = Type.Record(Type.String(), TCredentials)
 
@@ -234,6 +245,62 @@ export const loginCall = async (email: string, password: string): Promise<LoginC
     return result
 }
 
+export const examLoginCall = async (
+    email: string,
+    password: string,
+    exam: string,
+    examPassword: string,
+): Promise<LoginCallResult> => {
+    const [result] = await jutgeApiCall('auth.loginExam', {
+        email,
+        password,
+        exam,
+        exam_password: examPassword,
+    })
+    return result
+}
+
+const getSavedExamPassword = (account: Credentials) => {
+    const raw = account.examSession?.savedExamPassword
+    if (raw === undefined) {
+        return undefined
+    }
+    return Buffer.from(raw, 'base64').toString()
+}
+
+const setExamSession = (account: Credentials, exam: string, result: LoginCallResult, examPassword?: string) => {
+    account.examSession = {
+        exam,
+        token: result.token,
+        expiration: result.expiration,
+    }
+    if (examPassword !== undefined) {
+        account.examSession.savedExamPassword = Buffer.from(examPassword).toString('base64')
+    }
+}
+
+export const persistExamLoginResult = async (
+    input: { email: string; exam: string; exam_password: string },
+    result: LoginCallResult,
+    accountName?: string,
+) => {
+    if (result.error || !result.token) {
+        return
+    }
+    const accounts = await _readCredentials()
+    if (accountName === undefined) {
+        accountName = _getActiveAccountName(accounts)
+    } else if (accounts[accountName] === undefined) {
+        return
+    }
+    const account = accounts[accountName]!
+    if (account.email === '<empty>' || account.email === input.email) {
+        account.email = input.email
+    }
+    setExamSession(account, input.exam, result, input.exam_password)
+    await _saveCredentials(accounts)
+}
+
 const setToken = (account: Credentials, result: LoginCallResult) => {
     account.token = result.token
     account.user_uid = result.user_uid
@@ -284,6 +351,96 @@ export const login = async (accountName: string | undefined, _email?: string, _p
     }
 }
 
+const getExamPassword = async (account: Credentials, examPasswordArg?: string): Promise<string> => {
+    const saved = getSavedExamPassword(account)
+    if (examPasswordArg) {
+        if (saved) {
+            printStdout(chalk.yellowBright(`Warning: exam password provided as argument, ignoring saved exam password.`))
+        }
+        return examPasswordArg
+    }
+    if (saved) {
+        return saved
+    }
+    return await inputPassword({ message: 'exam password:' })
+}
+
+export const isExamLoggedIn = (account: Credentials) => {
+    const session = account.examSession
+    if (!session || session.token === '<empty>') {
+        return false
+    }
+    if (session.expiration === undefined) {
+        return false
+    }
+    return session.expiration > new Date()
+}
+
+export const examLogin = async (
+    accountName: string | undefined,
+    _email?: string,
+    _password?: string,
+    _exam?: string,
+    _examPassword?: string,
+): Promise<string> => {
+    const accounts = await _readCredentials()
+
+    if (accountName === undefined) {
+        accountName = _getActiveAccountName(accounts)
+    } else if (accounts[accountName] === undefined) {
+        return `Account '${accountName}' does not exist`
+    }
+
+    const account = accounts[accountName]!
+    const examKey = _exam || (await input({ message: 'exam (username:exam_nm):' }))
+
+    if (isExamLoggedIn(account) && account.examSession?.exam === examKey) {
+        return `Already logged in to exam '${examKey}' ('${accountName}' account).`
+    }
+
+    try {
+        printStdout(`Logging in to exam '${examKey}' for account '${accountName}' (${_email || account.email}):`)
+
+        const email = await getAndSaveEmail(accountName, account, _email)
+        const password = await getPassword(account, _password)
+        const examPassword = await getExamPassword(account, _examPassword)
+
+        const result = await examLoginCall(email, password, examKey, examPassword)
+        if (result.error) {
+            return `Error logging in to exam: ${result.error}`
+        }
+
+        setExamSession(account, examKey, result, examPassword)
+        await _saveCredentials(accounts)
+
+        return `Logged in to exam '${examKey}' as '${account.email}' ('${accountName}' account).`
+    } catch (e: unknown) {
+        if (e instanceof Error && e.name === 'ExitPromptError') {
+            return `interrupted`
+        }
+        throw e
+    }
+}
+
+export const examLogout = async (accountName: string | undefined): Promise<string> => {
+    return await withPersistentAccounts(async (accounts) => {
+        if (accountName === undefined) {
+            accountName = _getActiveAccountName(accounts)
+        } else if (accounts[accountName] === undefined) {
+            return `Account '${accountName}' does not exist`
+        }
+
+        const account = accounts[accountName]!
+        if (!account.examSession) {
+            return `Not logged in to an exam ('${accountName}' account).`
+        }
+        const examKey = account.examSession.exam
+        delete account.examSession
+
+        return `Logged out of exam '${examKey}' ('${accountName}' account).`
+    })
+}
+
 export const logout = async (accountName: string | undefined) => {
     return await withPersistentAccounts(async (accounts) => {
         if (accountName === undefined) {
@@ -327,6 +484,7 @@ export const tryAutoLoginWithSavedPassword = async (account: Credentials) => {
         const result = await loginCall(email, savedPassword)
         if (result.error) {
             printStdout(chalk.redBright(`Error logging in with savedPassword: ${result.error}`))
+            return null
         }
         setToken(account, result)
         return result.token
@@ -335,7 +493,66 @@ export const tryAutoLoginWithSavedPassword = async (account: Credentials) => {
     }
 }
 
-export const applyCredentials = async (accountName?: string) => {
+const tryAutoLoginExamWithSavedPassword = async (account: Credentials) => {
+    const session = account.examSession
+    if (!session) {
+        return null
+    }
+    const email = account.email
+    if (email === '<empty>') {
+        return null
+    }
+    const savedPassword = getSavedPassword(account)
+    const savedExamPassword = getSavedExamPassword(account)
+    if (savedPassword === undefined || savedExamPassword === undefined) {
+        return null
+    }
+    try {
+        console.log(chalk.grey(`Renewing exam session with saved passwords...`))
+        const result = await examLoginCall(email, savedPassword, session.exam, savedExamPassword)
+        if (result.error) {
+            printStdout(chalk.redBright(`Error renewing exam session: ${result.error}`))
+            return null
+        }
+        setExamSession(account, session.exam, result, savedExamPassword)
+        return result.token
+    } catch (e) {
+        return null
+    }
+}
+
+const applyExamCredentials = async (account: Credentials) => {
+    const session = account.examSession
+    if (session?.token && session.token !== '<empty>') {
+        const now = new Date()
+        if (session.expiration && session.expiration > now) {
+            setAPIToken(session.token)
+            return
+        }
+        printStdout(chalk.grey(`Exam token has expired`))
+    }
+    const token = await tryAutoLoginExamWithSavedPassword(account)
+    if (token !== null) {
+        setAPIToken(token)
+    }
+}
+
+const applyUserCredentials = async (account: Credentials) => {
+    if (account.token && account.token !== '<empty>') {
+        const now = new Date()
+        if (account.expiration && account.expiration > now) {
+            setAPIToken(account.token)
+            return
+        }
+        printStdout(chalk.grey(`Token has expired`))
+    }
+    const token = await tryAutoLoginWithSavedPassword(account)
+    if (token !== null) {
+        setAPIToken(token)
+    }
+}
+
+export const applyCredentials = async (accountName?: string, actor?: string) => {
     return await withPersistentAccounts(async (accounts) => {
         if (accountName === undefined) {
             accountName = _getActiveAccountName(accounts)
@@ -345,17 +562,10 @@ export const applyCredentials = async (accountName?: string) => {
             printStdout(chalk.redBright(`Warning: account '${accountName}' does not exist`))
             return
         }
-        if (account.token && account.token !== '<empty>') {
-            const now = new Date()
-            if (account.expiration && account.expiration > now) {
-                setAPIToken(account.token)
-                return
-            }
-            printStdout(chalk.grey(`Token has expired`))
-        }
-        const token = await tryAutoLoginWithSavedPassword(account)
-        if (token !== null) {
-            setAPIToken(token)
+        if (usesExamSession(actor)) {
+            await applyExamCredentials(account)
+        } else {
+            await applyUserCredentials(account)
         }
     })
 }

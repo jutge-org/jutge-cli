@@ -5,7 +5,7 @@ import { File } from 'buffer'
 import { existsSync } from 'fs'
 import { readFile, writeFile } from 'fs/promises'
 import { basename, extname } from 'path'
-import { applyCredentials, getDefaultFormat } from './auth/credentials-file'
+import { applyCredentials, getDefaultFormat, persistExamLoginResult } from './auth/credentials-file'
 import { Endpoint, Module } from './directory/types-typebox'
 import { UnauthorizedError } from './errors'
 import { type Download, jutgeApiCall } from './jutge-api-call'
@@ -260,10 +260,10 @@ const processSpecialOptions = async (endpoint: Endpoint, parsedOptions: Record<s
     if (endpoint.actor !== undefined) {
         if (options && options.account) {
             // Treat -a, --account specially
-            await applyCredentials(options.account)
+            await applyCredentials(options.account, endpoint.actor)
             deleteOption('account')
         } else {
-            await applyCredentials()
+            await applyCredentials(undefined, endpoint.actor)
         }
     }
 
@@ -296,6 +296,11 @@ const callApi = (funcName: string, endpoint: Endpoint) => async (args: any[], ra
         const input: any = options === null ? parsed.params[0] : options
 
         const [output, ofiles] = await jutgeApiCall(funcName, input, parsed.ifiles, debug)
+
+        if (funcName === 'auth.loginExam' && input && typeof input === 'object') {
+            const examInput = input as { email: string; exam: string; exam_password: string }
+            await persistExamLoginResult(examInput, output, rawOptions.account)
+        }
 
         await showResult(output, format)
         await writeOutputFiles(ofiles, outputFile)

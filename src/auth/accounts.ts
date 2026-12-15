@@ -5,6 +5,7 @@ import {
     addAccount,
     changeDefaultFormat,
     getAllAccounts,
+    isExamLoggedIn,
     isLoggedIn,
     removeAccount,
     renameAccount,
@@ -29,6 +30,9 @@ accountCmd
             }
             if (isLoggedIn(account)) {
                 line += ` (logged in until ${account.expiration!.toLocaleString()})`
+            }
+            if (isExamLoggedIn(account)) {
+                line += ` (exam: ${account.examSession!.exam})`
             }
             printStdout(line)
         }

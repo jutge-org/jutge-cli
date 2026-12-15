@@ -1,6 +1,6 @@
 import { Command } from '@commander-js/extra-typings'
 import { printStdout } from '../print'
-import { login, logout } from './credentials-file'
+import { examLogin, examLogout, login, logout } from './credentials-file'
 
 /*
 
@@ -50,6 +50,24 @@ export const loginCmd = new Command('login')
     .option('-a, --account <name>', 'Account to use (instead of the active one)')
     .action(async ({ account, email, password }) => {
         printStdout(await login(account, email, password))
+    })
+
+export const examLoginCmd = new Command('login-exam')
+    .description('Login to an exam or contest on Jutge.org')
+    .option('-e, --email <email>', 'Email')
+    .option('-p, --password <password>', 'Password')
+    .option('-x, --exam <exam>', 'Exam key (username:exam_nm)')
+    .option('-s, --exam-password <password>', 'Exam password (shared code)')
+    .option('-a, --account <name>', 'Account to use (instead of the active one)')
+    .action(async ({ account, email, password, exam, examPassword }) => {
+        printStdout(await examLogin(account, email, password, exam, examPassword))
+    })
+
+export const examLogoutCmd = new Command('logout-exam')
+    .description('Logout from the current exam or contest session')
+    .option('-a, --account <name>', 'Account to use (instead of the active one)')
+    .action(async ({ account }) => {
+        printStdout(await examLogout(account))
     })
 
 export const logoutCmd = new Command('logout')
