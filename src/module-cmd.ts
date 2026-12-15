@@ -39,6 +39,19 @@ function getDescription(description: string | undefined | null): string {
     return firstLine ? firstLine : '<undocumented>'
 }
 
+/** `student.submissions.submit` sends source in a `code` field; the CLI takes a file path. */
+const isCodeFileOption = (key: string) => key === 'code'
+
+const optionValueName = (key: string, prop: { type?: string }) => (isCodeFileOption(key) ? 'filename' : prop.type ?? 'value')
+
+const getOptionDescription = (key: string, prop: { description?: string }, isRequired: boolean) => {
+    const suffix = isRequired ? ' (required)' : ''
+    if (isCodeFileOption(key)) {
+        return `Path to the source code file${suffix}`
+    }
+    return getDescription(prop.description) + suffix
+}
+
 const writeOutputFile = async (filename: string, content: any) => {
     if (existsSync(filename)) {
         const ext = extname(filename)
@@ -136,8 +149,10 @@ const parseArgs = async (args: any[], rawOptions: Record<string, string> | null,
             }
             for (const key of Object.keys(rawOptions || {})) {
                 const tschema = input.properties[key]
-                const optionValue = rawOptions![key]
-                const value = parseOptionValue(tschema, optionValue)
+                let optionValue = rawOptions![key]
+                const value = isCodeFileOption(key)
+                    ? await readFile(optionValue, 'utf-8')
+                    : parseOptionValue(tschema, optionValue)
                 options[key] = value
             }
         } else if (input.patternProperties) {
@@ -308,12 +323,13 @@ const addEndpointOptions = (endpointCmd: Command, endpoint: Endpoint) => {
     const properties: [string, { description?: string; type?: string }][] = Object.entries(endpoint.input.properties)
     for (const [key, prop] of properties) {
         const isRequired = required.has(key)
-        const description = getDescription(prop.description) + (isRequired ? ' (required)' : '')
+        const description = getOptionDescription(key, prop, isRequired)
+        const valueName = optionValueName(key, prop)
         const dashes = key.length === 1 ? '-' : '--'
         if (isRequired) {
-            endpointCmd.requiredOption(`${dashes}${key} <${prop.type}>`, description)
+            endpointCmd.requiredOption(`${dashes}${key} <${valueName}>`, description)
         } else {
-            endpointCmd.option(`${dashes}${key} <${prop.type}>`, description)
+            endpointCmd.option(`${dashes}${key} <${valueName}>`, description)
         }
     }
 }
