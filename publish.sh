@@ -76,9 +76,10 @@ echo ""
 # Ask for confirmation before publishing
 echo "📤 Ready to publish version $NEW_VERSION to npm"
 echo ""
-read -p "Are you sure you want to publish? (y/N): " confirm
+read -p "Are you sure you want to publish? [Y/n]: " confirm
+confirm=${confirm:-Y}
 
-if [[ ! $confirm =~ ^[Yy]$ ]]; then
+if [[ $confirm =~ ^[Nn]$ ]]; then
     echo "❌ Publication cancelled"
     exit 1
 fi
@@ -91,9 +92,10 @@ echo "🎉 Successfully published version $NEW_VERSION to npm!"
 echo ""
 
 # Ask whether to push to git
-read -p "Do you want to push changes and tags to git? (y/N): " push_confirm
+read -p "Do you want to push changes and tags to git? [Y/n]: " push_confirm
+push_confirm=${push_confirm:-Y}
 
-if [[ $push_confirm =~ ^[Yy]$ ]]; then
+if [[ ! $push_confirm =~ ^[Nn]$ ]]; then
     echo ""
     echo "📤 Pushing to git..."
     git push && git push --tags
